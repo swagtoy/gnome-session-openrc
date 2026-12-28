@@ -6,6 +6,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 #include <pwd.h>
 #include <stdbool.h>
 #include <security/pam_appl.h>
@@ -83,15 +84,24 @@ pam_sm_open_session(pam_handle_t *pamh, int flags, int argc, char const **argv)
 	g_autofree char *dirs_rc = g_strdup_printf("%s/rc", conf_dir);
 	g_autofree char *dirs_rc_runlevels = g_strdup_printf("%s/rc/runlevels", conf_dir);
 	g_autofree char *dirs_rc_runlevels_boot = g_strdup_printf("%s/rc/runlevels/boot", conf_dir);
+	// drop to user before performing the following operations, since
+	// we are typically root as PAM
+	uid_t uid = geteuid();
+	gid_t gid = getegid();
+	if (setegid(user->pw_gid) == -1)
+		return PAM_SESSION_ERR;
+	if (seteuid(user->pw_uid) == -1)
+	{
+		setegid(gid);
+		return PAM_SESSION_ERR;
+	}
+
 	g_mkdir_with_parents(dirs_rc_runlevels_boot, 0755);
-	// this is probably overprecautious...
-	lchown(dirs_rc, user->pw_uid, -1);
-	lchown(dirs_rc_runlevels, user->pw_uid, -1);
-	lchown(dirs_rc_runlevels_boot, user->pw_uid, -1);
+
 	// everything we've worked for, just to do this...
 	dyn_rc_service_add("boot", "dbus");
-	g_autofree char *dbus_file = g_strdup_printf("%s/dbus", dirs_rc_runlevels_boot);
-	lchown(dbus_file, user->pw_uid, -1);
+	seteuid(uid);
+	setegid(gid);
 
 #define SETUNSET(var, env) if (var) { setenv(env, var, 1); } else unsetenv(env)
 	SETUNSET(old_home, "HOME");
